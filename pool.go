@@ -84,7 +84,8 @@ func (p Proxy) Transport() (*http.Transport, error) {
 	}
 	u, err := neturl.Parse(p.URL)
 	if err != nil {
-		return nil, fmt.Errorf("proxypool: %q: %w", Mask(p.URL), err)
+		// The cause is left out because it quotes the URL, password included.
+		return nil, fmt.Errorf("proxypool: %q: not a valid proxy URL", Mask(p.URL))
 	}
 	t.Proxy = http.ProxyURL(u)
 	return t, nil
@@ -173,6 +174,8 @@ func Load(path string) (*Pool, error) {
 //
 // The third form is what most residential providers emit by default, and it is
 // the one no HTTP client takes.
+//
+// An error does not repeat the entry, which usually holds a password.
 func Normalize(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -210,7 +213,7 @@ func Normalize(raw string) (string, error) {
 		return "http://" + s, nil
 	}
 
-	return "", fmt.Errorf("unrecognised proxy format %q (want host:port, host:port:user:pass, user:pass@host:port, or a URL)", raw)
+	return "", fmt.Errorf("unrecognised proxy format with %d colon-separated field(s) (want host:port, host:port:user:pass, user:pass@host:port, or a URL)", len(parts))
 }
 
 // Next returns the proxy to use for the next request.
@@ -566,7 +569,8 @@ func (p *Pool) URLs() []string {
 }
 
 // Mask strips credentials and scheme from a proxy URL so logins never reach a
-// log. It is what [Proxy.String] uses.
+// log. It is what [Proxy.String] uses. Anything after host:port is cut as well,
+// since that is where host:port:user:pass keeps its login.
 //
 // Prefer logging the Proxy itself: on a pool whose entries share a host, a
 // masked URL alone cannot tell them apart.
@@ -580,6 +584,15 @@ func Mask(raw string) string {
 	}
 	if at := strings.LastIndex(s, "@"); at >= 0 {
 		s = s[at+1:]
+	}
+
+	// The colons inside a bracketed IPv6 address are not separators.
+	start := 0
+	if strings.HasPrefix(s, "[") {
+		start = strings.Index(s, "]") + 1
+	}
+	if parts := strings.SplitN(s[start:], ":", 3); len(parts) == 3 {
+		s = s[:start] + parts[0] + ":" + parts[1]
 	}
 	return s
 }
