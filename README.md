@@ -104,8 +104,11 @@ When every address is cooling down the request still goes out, through the one r
 |---|---|
 | `1.2.3.4:8080` | `http://1.2.3.4:8080` |
 | `gw.example.com:7000:user:pass` | `http://user:pass@gw.example.com:7000` |
+| `user:pass:gw.example.com:7000` | `http://user:pass@gw.example.com:7000` |
 | `user:pass@1.2.3.4:8080` | `http://user:pass@1.2.3.4:8080` |
 | `socks5://user:pass@host:1080` | unchanged |
+
+The port decides which field is the host. In a four-field line where both readings have a port, as with a numeric password, `host:port:user:pass` wins.
 
 `Load` reads a file of them, skipping blank lines and `#` comments. A line it can't parse is an error naming the line number rather than a silent skip. A proxy list is configuration, and quietly running on nine of ten addresses is worse than not starting at all.
 
@@ -191,11 +194,11 @@ PowerShell's `Out-File` and `Set-Content` write UTF-8 with a BOM by default. Tho
 
 `Load` strips it, and there's a test for it.
 
-## Why the parser checks field count first
+## Why the parser looks for the port first
 
-A password can legitimately contain an `@`. So `host:port:user:p@ss` is checked by field count before anything searches for an `@`, otherwise it reads as `user:pass@host:port` and yields a URL pointing at a host that was never in your file.
+A password can legitimately contain an `@`. So `host:port:user:p@ss` is recognised by its field count and its port before anything searches for an `@`, otherwise it reads as `user:pass@host:port` and yields a URL pointing at a host that was never in your file.
 
-Field count is unambiguous where a character search isn't. There's a test on this one, because it's the sort of thing a later refactor simplifies straight back into a bug.
+The port matters because some lists put the login first. Read as `host:port:user:pass`, a `user:pass:host:port` line makes the login the host, and the host is the part that gets logged. There's a test on both, because this is the sort of thing a later refactor simplifies straight back into a bug.
 
 ## What it doesn't do
 

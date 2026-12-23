@@ -26,6 +26,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -169,11 +170,16 @@ func Load(path string) (*Pool, error) {
 //
 //	host:port                    ->  http://host:port
 //	host:port:user:pass          ->  http://user:pass@host:port
+//	user:pass:host:port          ->  http://user:pass@host:port
 //	user:pass@host:port          ->  http://user:pass@host:port
 //	scheme://...                 ->  unchanged
 //
-// The third form is what most residential providers emit by default, and it is
-// the one no HTTP client takes.
+// The second form is what most residential providers emit by default, and it is
+// one no HTTP client takes.
+//
+// The port decides which field is the host, so an entry whose port is not a
+// number from 1 to 65535 is an error. When both readings of a four-field entry
+// have a port, as with a numeric password, host:port:user:pass wins.
 //
 // An error does not repeat the entry, which usually holds a password.
 func Normalize(raw string) (string, error) {
@@ -190,30 +196,46 @@ func Normalize(raw string) (string, error) {
 	// Colon count is checked BEFORE looking for an "@", and the order matters:
 	// a password may legitimately contain an "@", so "host:port:user:p@ss"
 	// would otherwise be mistaken for the user:pass@host:port form and produce
-	// a URL pointing at a hostname that does not exist. Field count is
-	// unambiguous where a character search is not.
+	// a URL pointing at a hostname that does not exist.
 	parts := strings.Split(s, ":")
-	switch len(parts) {
-	case 4: // host:port:user:pass
-		host, port, user, pass := parts[0], parts[1], parts[2], parts[3]
-		// Built through url.URL rather than concatenated, so a credential
-		// containing a reserved character is escaped rather than producing a
-		// URL that parses into something else.
-		u := &neturl.URL{
-			Scheme: "http",
-			User:   neturl.UserPassword(user, pass),
-			Host:   host + ":" + port,
-		}
-		return u.String(), nil
-	case 2: // host:port
-		return "http://" + parts[0] + ":" + parts[1], nil
-	}
-
-	if strings.Contains(s, "@") { // user:pass@host:port
+	switch {
+	case len(parts) == 4 && isPort(parts[1]): // host:port:user:pass
+		return withLogin(parts[0], parts[1], parts[2], parts[3]), nil
+	case len(parts) == 4 && isPort(parts[3]) && !strings.Contains(parts[2], "@"): // user:pass:host:port
+		return withLogin(parts[2], parts[3], parts[0], parts[1]), nil
+	case len(parts) == 2 && isPort(parts[1]): // host:port
 		return "http://" + s, nil
 	}
 
-	return "", fmt.Errorf("unrecognised proxy format with %d colon-separated field(s) (want host:port, host:port:user:pass, user:pass@host:port, or a URL)", len(parts))
+	if at := strings.LastIndex(s, "@"); at >= 0 { // user:pass@host:port
+		host := s[at+1:]
+		// The colons inside a bracketed IPv6 address are not separators.
+		colon := strings.LastIndex(host, ":")
+		hasPort := colon > strings.LastIndex(host, "]")
+		// Without a port, five fields or more is host:port:user:pass with a
+		// colon and an "@" in the password, and host is the end of that password.
+		if hasPort && isPort(host[colon+1:]) || !hasPort && (len(parts) < 5 || strings.HasPrefix(host, "[")) {
+			return "http://" + s, nil
+		}
+	}
+
+	return "", fmt.Errorf("unrecognised proxy format with %d colon-separated field(s) (want host:port, host:port:user:pass, user:pass:host:port, user:pass@host:port, or a URL, with a port from 1 to 65535)", len(parts))
+}
+
+// withLogin is built through url.URL, so a credential containing a reserved
+// character is escaped. Concatenated, it could parse into something else.
+func withLogin(host, port, user, pass string) string {
+	u := &neturl.URL{
+		Scheme: "http",
+		User:   neturl.UserPassword(user, pass),
+		Host:   host + ":" + port,
+	}
+	return u.String()
+}
+
+func isPort(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 16)
+	return err == nil && n > 0
 }
 
 // Next returns the proxy to use for the next request.
